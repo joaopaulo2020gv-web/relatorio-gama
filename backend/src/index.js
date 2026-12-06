@@ -60,7 +60,10 @@ const upload = multer({
 // ==========================================
 app.post('/api/auth/login', authController.login);
 app.post('/api/auth/register', authController.register);
+app.post('/api/auth/forgot-password', authController.forgotPassword);
+app.post('/api/auth/reset-password', authController.resetPassword);
 app.get('/api/auth/me', auth.authenticateToken, authController.getCurrentUser);
+app.get('/api/promo/:slug', authController.getPromoLinkBySlug);
 
 // ==========================================
 // ROTAS DE PAGAMENTO (WEBHOOKS PÚBLICOS)
@@ -131,6 +134,32 @@ app.delete('/api/super/plans/:id',
   auth.authenticateToken, 
   auth.requireSuperAdmin, 
   superAdminController.deletePlan
+);
+
+app.get('/api/super/promo-links',
+  auth.authenticateToken,
+  auth.requireSuperAdmin,
+  superAdminController.listPromoLinks
+);
+app.post('/api/super/promo-links',
+  auth.authenticateToken,
+  auth.requireSuperAdmin,
+  superAdminController.createPromoLink
+);
+app.put('/api/super/promo-links/:id',
+  auth.authenticateToken,
+  auth.requireSuperAdmin,
+  superAdminController.updatePromoLink
+);
+app.delete('/api/super/promo-links/:id',
+  auth.authenticateToken,
+  auth.requireSuperAdmin,
+  superAdminController.deletePromoLink
+);
+app.get('/api/super/promo-links/:id/leads',
+  auth.authenticateToken,
+  auth.requireSuperAdmin,
+  superAdminController.getPromoLinkLeads
 );
 
 // ==========================================

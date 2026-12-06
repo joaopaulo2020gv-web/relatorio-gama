@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { LogOut, Plus, ShieldCheck, Landmark, Users, FileText, ToggleLeft, ToggleRight, Trash2, Pencil, CreditCard, Sun, Moon, Download, LogIn } from 'lucide-react';
+import { LogOut, Plus, ShieldCheck, Landmark, Users, FileText, ToggleLeft, ToggleRight, Trash2, Pencil, CreditCard, Sun, Moon, Download, LogIn, Link2, Copy, Check, Eye, X, MousePointerClick } from 'lucide-react';
 import { triggerHaptic } from '../utils/haptic';
 
 export default function SuperAdmin({ onLogout, theme, toggleTheme, showInstallOption, onTriggerInstall }) {
@@ -8,10 +8,30 @@ export default function SuperAdmin({ onLogout, theme, toggleTheme, showInstallOp
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCompany, setEditingCompany] = useState(null);
+  const [sourceFilter, setSourceFilter] = useState('all');
   
   // Abas
   const [activeTab, setActiveTab] = useState('companies');
   const [plans, setPlans] = useState([]);
+  const [promoLinks, setPromoLinks] = useState([]);
+
+  // Estados de Links Promocionais / UTM
+  const [promoModalOpen, setPromoModalOpen] = useState(false);
+  const [editingPromo, setEditingPromo] = useState(null);
+  const [promoName, setPromoName] = useState('');
+  const [promoSlug, setPromoSlug] = useState('');
+  const [promoSource, setPromoSource] = useState('TikTok');
+  const [promoTrialDays, setPromoTrialDays] = useState(7);
+  const [promoPlanName, setPromoPlanName] = useState('Básico');
+  const [promoFormError, setPromoFormError] = useState('');
+  const [promoFormSuccess, setPromoFormSuccess] = useState('');
+  const [copiedLinkId, setCopiedLinkId] = useState(null);
+
+  // Modal de Leads por Link
+  const [leadsModalOpen, setLeadsModalOpen] = useState(false);
+  const [selectedPromoInfo, setSelectedPromoInfo] = useState(null);
+  const [selectedPromoLeads, setSelectedPromoLeads] = useState([]);
+  const [loadingLeads, setLoadingLeads] = useState(false);
 
   // Campos do formulário de nova empresa
   const [name, setName] = useState('');
@@ -69,6 +89,10 @@ export default function SuperAdmin({ onLogout, theme, toggleTheme, showInstallOp
       const plansRes = await fetch('/api/super/plans', { headers });
       const plansData = await plansRes.json();
       if (plansRes.ok) setPlans(plansData.plans || []);
+
+      const promoRes = await fetch('/api/super/promo-links', { headers });
+      const promoData = await promoRes.json();
+      if (promoRes.ok) setPromoLinks(promoData.links || []);
 
       const statusRes = await fetch('/api/super/integrations-status', { headers });
       const statusData = await statusRes.json();
@@ -451,6 +475,181 @@ export default function SuperAdmin({ onLogout, theme, toggleTheme, showInstallOp
     }
   };
 
+  // ==========================================
+  // HANDLERS DE LINKS DE DIVULGAÇÃO / UTM
+  // ==========================================
+  const slugify = (text) => {
+    return String(text || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9-_]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+  };
+
+  const openCreatePromoModal = () => {
+    setEditingPromo(null);
+    setPromoName('');
+    setPromoSlug('');
+    setPromoSource('TikTok');
+    setPromoTrialDays(7);
+    setPromoPlanName(plans[0]?.name || 'Básico');
+    setPromoFormError('');
+    setPromoFormSuccess('');
+    setPromoModalOpen(true);
+  };
+
+  const openEditPromoModal = (link) => {
+    setEditingPromo(link);
+    setPromoName(link.name);
+    setPromoSlug(link.slug);
+    setPromoSource(link.source || '');
+    setPromoTrialDays(link.trial_days || 7);
+    setPromoPlanName(link.plan_name || 'Básico');
+    setPromoFormError('');
+    setPromoFormSuccess('');
+    setPromoModalOpen(true);
+  };
+
+  const handleSavePromoLink = async (e) => {
+    e.preventDefault();
+    setPromoFormError('');
+    setPromoFormSuccess('');
+
+    if (!promoName.trim()) {
+      setPromoFormError('Informe o nome da campanha.');
+      return;
+    }
+
+    const finalSlug = slugify(promoSlug || promoName);
+    if (!finalSlug) {
+      setPromoFormError('Informe um código (slug) válido para o link.');
+      return;
+    }
+
+    try {
+      const url = editingPromo
+        ? `/api/super/promo-links/${editingPromo.id}`
+        : '/api/super/promo-links';
+      const method = editingPromo ? 'PUT' : 'POST';
+
+      const response = await fetch(url, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('gama_token')}`
+        },
+        body: JSON.stringify({
+          name: promoName.trim(),
+          slug: finalSlug,
+          source: promoSource.trim() || finalSlug,
+          trial_days: parseInt(promoTrialDays, 10) || 7,
+          plan_name: promoPlanName,
+          is_active: editingPromo ? editingPromo.is_active : true
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || 'Erro ao salvar link.');
+      }
+
+      setPromoFormSuccess(editingPromo ? 'Link atualizado com sucesso!' : 'Link de teste grátis criado com sucesso!');
+      fetchStatsAndCompanies();
+      setTimeout(() => setPromoModalOpen(false), 1200);
+    } catch (err) {
+      setPromoFormError(err.message);
+    }
+  };
+
+  const handleTogglePromoActive = async (link) => {
+    try {
+      const response = await fetch(`/api/super/promo-links/${link.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('gama_token')}`
+        },
+        body: JSON.stringify({
+          name: link.name,
+          slug: link.slug,
+          source: link.source,
+          trial_days: link.trial_days,
+          plan_name: link.plan_name,
+          is_active: !link.is_active
+        })
+      });
+      if (response.ok) {
+        fetchStatsAndCompanies();
+      }
+    } catch (err) {
+      console.error('Erro ao alternar status do link:', err);
+    }
+  };
+
+  const handleDeletePromoLink = async (linkId) => {
+    if (!window.confirm('Deseja excluir este link de divulgação? Os clientes que já se cadastraram por ele continuarão salvos normalmente.')) {
+      return;
+    }
+    try {
+      const response = await fetch(`/api/super/promo-links/${linkId}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('gama_token')}` }
+      });
+      if (response.ok) {
+        fetchStatsAndCompanies();
+      }
+    } catch (err) {
+      console.error('Erro ao excluir link:', err);
+    }
+  };
+
+  const handleCopyPromoUrl = (link) => {
+    const baseUrl = window.location.origin;
+    const fullUrl = `${baseUrl}/?ref=${link.slug}`;
+    navigator.clipboard.writeText(fullUrl);
+    triggerHaptic(12);
+    setCopiedLinkId(link.id);
+    setTimeout(() => setCopiedLinkId(null), 2000);
+  };
+
+  const handleViewPromoLeads = async (link) => {
+    setSelectedPromoInfo(link);
+    setSelectedPromoLeads([]);
+    setLeadsModalOpen(true);
+    setLoadingLeads(true);
+
+    try {
+      const res = await fetch(`/api/super/promo-links/${link.id}/leads`, {
+        headers: { 'Authorization': `Bearer ${localStorage.getItem('gama_token')}` }
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setSelectedPromoLeads(data.leads || []);
+      }
+    } catch (err) {
+      console.error('Erro ao buscar leads do link:', err);
+    } finally {
+      setLoadingLeads(false);
+    }
+  };
+
+  // Opções únicas de origem para filtro na aba de Clientes
+  const availableSources = Array.from(
+    new Set(
+      companies
+        .map((c) => c.promo_link_slug || c.utm_source || c.referral_code)
+        .filter((s) => s && s.trim() !== '')
+    )
+  );
+
+  const filteredCompanies = sourceFilter === 'all'
+    ? companies
+    : sourceFilter === 'organic'
+      ? companies.filter((c) => !(c.promo_link_slug || c.utm_source || c.referral_code))
+      : companies.filter((c) => (c.promo_link_slug || c.utm_source || c.referral_code) === sourceFilter);
+
   return (
     <div class="min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-sans transition-colors duration-200">
       {/* Header */}
@@ -552,6 +751,17 @@ export default function SuperAdmin({ onLogout, theme, toggleTheme, showInstallOp
             Clientes (Empresas)
           </button>
           <button
+            onClick={() => setActiveTab('promo_links')}
+            class={`pb-4 text-sm font-bold border-b-2 whitespace-nowrap transition-all duration-200 flex items-center space-x-1.5 ${
+              activeTab === 'promo_links' 
+                ? 'border-primary-500 text-primary-400' 
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Link2 size={15} />
+            <span>Links & Teste Grátis (UTM)</span>
+          </button>
+          <button
             onClick={() => setActiveTab('plans')}
             class={`pb-4 text-sm font-bold border-b-2 whitespace-nowrap transition-all duration-200 ${
               activeTab === 'plans' 
@@ -586,8 +796,23 @@ export default function SuperAdmin({ onLogout, theme, toggleTheme, showInstallOp
         {activeTab === 'companies' ? (
           /* Company List */
           <section class="bg-slate-800 border border-slate-700/50 rounded-2xl overflow-hidden animate-fadeIn">
-            <div class="px-6 py-5 border-b border-slate-700 flex items-center justify-between">
-              <h3 class="text-lg font-bold">Empresas Contratantes</h3>
+            <div class="px-6 py-5 border-b border-slate-700 flex flex-wrap items-center justify-between gap-4">
+              <div class="flex items-center space-x-4 flex-wrap gap-2">
+                <h3 class="text-lg font-bold">Empresas Contratantes</h3>
+                <select
+                  value={sourceFilter}
+                  onChange={(e) => setSourceFilter(e.target.value)}
+                  class="px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs font-semibold text-slate-200 focus:border-primary-500 outline-none"
+                >
+                  <option value="all">Todas as Origens ({companies.length})</option>
+                  <option value="organic">Orgânico / Direto</option>
+                  {availableSources.map((src) => (
+                    <option key={src} value={src}>
+                      Origem / UTM: {src}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <button 
                 onClick={openCreateModal}
                 class="flex items-center space-x-2 bg-gradient-to-r from-primary-600 to-emerald-500 hover:from-primary-500 hover:to-emerald-400 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-lg shadow-primary-600/10 transition-all duration-300"
@@ -599,8 +824,8 @@ export default function SuperAdmin({ onLogout, theme, toggleTheme, showInstallOp
 
             {loading ? (
               <div class="p-12 text-center text-slate-400">Carregando dados da plataforma...</div>
-            ) : companies.length === 0 ? (
-              <div class="p-12 text-center text-slate-400">Nenhum cliente cadastrado no momento.</div>
+            ) : filteredCompanies.length === 0 ? (
+              <div class="p-12 text-center text-slate-400">Nenhum cliente encontrado para este filtro.</div>
             ) : (
               <div class="overflow-x-auto">
                 <table class="w-full text-left border-collapse">
@@ -608,7 +833,7 @@ export default function SuperAdmin({ onLogout, theme, toggleTheme, showInstallOp
                     <tr class="bg-slate-900/50 text-slate-400 text-xs font-bold uppercase tracking-wider border-b border-slate-700">
                       <th class="px-6 py-4">Empresa / CNPJ</th>
                       <th class="px-6 py-4">Plano</th>
-                      <th class="px-6 py-4">Slug / Indicação</th>
+                      <th class="px-6 py-4">Origem / Link (UTM)</th>
                       <th class="px-6 py-4">Vencimento</th>
                       <th class="px-6 py-4">Pilotos</th>
                       <th class="px-6 py-4">Relatórios</th>
@@ -617,7 +842,7 @@ export default function SuperAdmin({ onLogout, theme, toggleTheme, showInstallOp
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-slate-700/50">
-                    {companies.map((company) => (
+                    {filteredCompanies.map((company) => (
                       <tr key={company.id} class="hover:bg-slate-700/20 transition-colors">
                         <td class="px-6 py-4">
                           <div class="font-bold text-slate-800 dark:text-white">{company.name}</div>
@@ -640,8 +865,18 @@ export default function SuperAdmin({ onLogout, theme, toggleTheme, showInstallOp
                           {company.plan_name}
                         </td>
                         <td class="px-6 py-4 text-xs">
-                          <div class="text-emerald-400 font-mono font-bold">{company.referral_code || '-'}</div>
-                          <div class="text-slate-400 text-[11px] font-semibold">{company.referred_by_name ? `Indicado por: ${company.referred_by_name}` : 'Nenhuma indicação'}</div>
+                          {(company.promo_link_slug || company.utm_source || company.referral_code) ? (
+                            <div class="space-y-1">
+                              <span class="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-mono font-bold text-[11px]">
+                                #{company.promo_link_slug || company.utm_source || company.referral_code}
+                              </span>
+                              {company.promo_link_name && (
+                                <div class="text-slate-400 text-[11px] font-semibold">{company.promo_link_name}</div>
+                              )}
+                            </div>
+                          ) : (
+                            <div class="text-slate-500 font-medium">Direto / Orgânico</div>
+                          )}
                         </td>
                         <td class="px-6 py-4 text-sm font-semibold text-slate-300">
                           {company.plan_expires_at ? new Date(company.plan_expires_at).toLocaleDateString('pt-BR') : 'Sem data'}
@@ -703,6 +938,215 @@ export default function SuperAdmin({ onLogout, theme, toggleTheme, showInstallOp
                 </table>
               </div>
             )}
+          </section>
+        ) : activeTab === 'promo_links' ? (
+          /* Promo Links / UTM Campaigns Tab */
+          <section class="space-y-6 animate-fadeIn">
+            {/* Resumo dos Links */}
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div class="bg-slate-800 border border-slate-700/50 p-5 rounded-2xl flex items-center space-x-4">
+                <div class="w-11 h-11 rounded-xl bg-primary-500/10 text-primary-400 flex items-center justify-center">
+                  <Link2 size={22} />
+                </div>
+                <div>
+                  <p class="text-xs font-semibold text-slate-400">Links Criados</p>
+                  <h4 class="text-2xl font-black text-white">{promoLinks.length}</h4>
+                </div>
+              </div>
+              <div class="bg-slate-800 border border-slate-700/50 p-5 rounded-2xl flex items-center space-x-4">
+                <div class="w-11 h-11 rounded-xl bg-blue-500/10 text-blue-400 flex items-center justify-center">
+                  <MousePointerClick size={22} />
+                </div>
+                <div>
+                  <p class="text-xs font-semibold text-slate-400">Cliques Totais</p>
+                  <h4 class="text-2xl font-black text-white">
+                    {promoLinks.reduce((acc, l) => acc + (parseInt(l.clicks, 10) || 0), 0)}
+                  </h4>
+                </div>
+              </div>
+              <div class="bg-slate-800 border border-slate-700/50 p-5 rounded-2xl flex items-center space-x-4">
+                <div class="w-11 h-11 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
+                  <Users size={22} />
+                </div>
+                <div>
+                  <p class="text-xs font-semibold text-slate-400">Leads Cadastrados</p>
+                  <h4 class="text-2xl font-black text-emerald-400">
+                    {promoLinks.reduce((acc, l) => acc + (parseInt(l.leads_count, 10) || 0), 0)}
+                  </h4>
+                </div>
+              </div>
+              <div class="bg-slate-800 border border-slate-700/50 p-5 rounded-2xl flex items-center space-x-4">
+                <div class="w-11 h-11 rounded-xl bg-violet-500/10 text-violet-400 flex items-center justify-center">
+                  <ShieldCheck size={22} />
+                </div>
+                <div>
+                  <p class="text-xs font-semibold text-slate-400">Conversão Média</p>
+                  <h4 class="text-2xl font-black text-violet-400">
+                    {(() => {
+                      const totalClicks = promoLinks.reduce((acc, l) => acc + (parseInt(l.clicks, 10) || 0), 0);
+                      const totalLeads = promoLinks.reduce((acc, l) => acc + (parseInt(l.leads_count, 10) || 0), 0);
+                      return totalClicks > 0 ? `${Math.round((totalLeads / totalClicks) * 100)}%` : '0%';
+                    })()}
+                  </h4>
+                </div>
+              </div>
+            </div>
+
+            <div class="bg-slate-800 border border-slate-700/50 rounded-2xl overflow-hidden">
+              <div class="px-6 py-5 border-b border-slate-700 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 class="text-lg font-bold">Links de Divulgação & Teste Grátis (UTM)</h3>
+                  <p class="text-xs text-slate-400 mt-0.5">
+                    Crie links personalizados para TikTok, Instagram, YouTube ou anúncios, escolha quantos dias de teste grátis liberar e acompanhe cada lead.
+                  </p>
+                </div>
+                <button
+                  onClick={openCreatePromoModal}
+                  class="flex items-center space-x-2 bg-gradient-to-r from-primary-600 to-emerald-500 hover:from-primary-500 hover:to-emerald-400 text-white px-4 py-2.5 rounded-xl text-sm font-bold shadow-lg transition-all duration-300"
+                >
+                  <Plus size={16} />
+                  <span>Criar Novo Link</span>
+                </button>
+              </div>
+
+              {loading ? (
+                <div class="p-12 text-center text-slate-400">Carregando links...</div>
+              ) : promoLinks.length === 0 ? (
+                <div class="p-12 text-center space-y-3">
+                  <div class="w-14 h-14 mx-auto rounded-2xl bg-slate-700/50 text-slate-400 flex items-center justify-center">
+                    <Link2 size={28} />
+                  </div>
+                  <p class="text-slate-300 font-bold">Nenhum link de divulgação criado ainda.</p>
+                  <p class="text-xs text-slate-400 max-w-md mx-auto">
+                    Crie seu primeiro link (ex: <code class="text-emerald-400">tiktok</code> com 7 dias grátis) para divulgar na bio ou em anúncios e saber exatamente de onde veio cada cliente.
+                  </p>
+                </div>
+              ) : (
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left border-collapse">
+                    <thead>
+                      <tr class="bg-slate-900/50 text-slate-400 text-xs font-bold uppercase tracking-wider border-b border-slate-700">
+                        <th class="px-6 py-4">Campanha / Canal</th>
+                        <th class="px-6 py-4">Link de Divulgação</th>
+                        <th class="px-6 py-4">Teste Grátis</th>
+                        <th class="px-6 py-4 text-center">Cliques</th>
+                        <th class="px-6 py-4 text-center">Leads</th>
+                        <th class="px-6 py-4 text-center">Status</th>
+                        <th class="px-6 py-4 text-center">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-700/50">
+                      {promoLinks.map((link) => {
+                        const fullUrl = `${window.location.origin}/?ref=${link.slug}`;
+                        const clicks = parseInt(link.clicks, 10) || 0;
+                        const leads = parseInt(link.leads_count, 10) || 0;
+                        const conv = clicks > 0 ? Math.round((leads / clicks) * 100) : 0;
+
+                        return (
+                          <tr key={link.id} class="hover:bg-slate-700/20 transition-colors">
+                            <td class="px-6 py-4">
+                              <div class="font-bold text-white">{link.name}</div>
+                              <span class="inline-flex items-center mt-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-primary-500/15 text-primary-400 border border-primary-500/25">
+                                {link.source || link.slug}
+                              </span>
+                            </td>
+                            <td class="px-6 py-4">
+                              <div class="flex items-center space-x-2">
+                                <code class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-emerald-400 text-xs font-mono max-w-[240px] truncate">
+                                  {fullUrl}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyPromoUrl(link)}
+                                  title="Copiar Link"
+                                  class={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center space-x-1 transition-all ${
+                                    copiedLinkId === link.id
+                                      ? 'bg-emerald-500 text-white'
+                                      : 'bg-slate-700 hover:bg-slate-600 text-slate-200'
+                                  }`}
+                                >
+                                  {copiedLinkId === link.id ? <Check size={14} /> : <Copy size={14} />}
+                                  <span>{copiedLinkId === link.id ? 'Copiado!' : 'Copiar'}</span>
+                                </button>
+                              </div>
+                            </td>
+                            <td class="px-6 py-4">
+                              <div class="font-extrabold text-emerald-400 text-sm">
+                                {link.trial_days} {link.trial_days === 1 ? 'dia grátis' : 'dias grátis'}
+                              </div>
+                              <div class="text-xs text-slate-400 font-semibold">Plano: {link.plan_name}</div>
+                            </td>
+                            <td class="px-6 py-4 text-center font-bold text-slate-200">
+                              {clicks}
+                            </td>
+                            <td class="px-6 py-4 text-center">
+                              <button
+                                type="button"
+                                onClick={() => handleViewPromoLeads(link)}
+                                class="inline-flex flex-col items-center px-3 py-1 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 transition-all"
+                                title="Clique para ver os leads cadastrados por este link"
+                              >
+                                <span class="text-sm font-black text-emerald-400">{leads}</span>
+                                <span class="text-[10px] text-slate-400 font-semibold">{conv}% conv.</span>
+                              </button>
+                            </td>
+                            <td class="px-6 py-4 text-center">
+                              <span class={`inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold ${
+                                link.is_active
+                                  ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                                  : 'bg-slate-700 text-slate-400 border border-slate-600'
+                              }`}>
+                                {link.is_active ? 'Ativo' : 'Pausado'}
+                              </span>
+                            </td>
+                            <td class="px-6 py-4">
+                              <div class="flex items-center justify-center space-x-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleViewPromoLeads(link)}
+                                  title="Ver Leads deste Link"
+                                  class="p-2 bg-slate-700/50 hover:bg-emerald-500/20 hover:text-emerald-400 border border-slate-600/50 text-slate-300 rounded-xl transition-all"
+                                >
+                                  <Eye size={17} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditPromoModal(link)}
+                                  title="Editar Link"
+                                  class="p-2 bg-slate-700/50 hover:bg-primary-500/10 hover:text-primary-400 border border-slate-600/50 text-slate-300 rounded-xl transition-all"
+                                >
+                                  <Pencil size={17} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleTogglePromoActive(link)}
+                                  title={link.is_active ? 'Pausar Link' : 'Ativar Link'}
+                                  class={`p-2 rounded-xl border transition-all ${
+                                    link.is_active
+                                      ? 'bg-amber-500/10 text-amber-400 border-amber-500/20 hover:bg-amber-500/20'
+                                      : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20 hover:bg-emerald-500/20'
+                                  }`}
+                                >
+                                  {link.is_active ? <ToggleRight size={17} /> : <ToggleLeft size={17} />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeletePromoLink(link.id)}
+                                  title="Excluir Link"
+                                  class="p-2 bg-slate-700/50 hover:bg-red-500/10 hover:text-red-400 border border-slate-600/50 text-slate-300 rounded-xl transition-all"
+                                >
+                                  <Trash2 size={17} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </section>
         ) : activeTab === 'plans' ? (
           /* Plans List */
@@ -1278,6 +1722,257 @@ export default function SuperAdmin({ onLogout, theme, toggleTheme, showInstallOp
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Criar / Editar Link de Divulgação (UTM / Teste Grátis) */}
+      {promoModalOpen && (
+        <div class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div class="w-full max-w-lg bg-slate-800 border border-slate-700 rounded-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between mb-5">
+              <div>
+                <h3 class="text-xl font-extrabold text-white">
+                  {editingPromo ? 'Editar Link de Divulgação' : 'Novo Link de Teste Grátis (UTM)'}
+                </h3>
+                <p class="text-xs text-slate-400 mt-0.5">
+                  Configure o canal, o código do link e quantos dias grátis serão liberados.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPromoModalOpen(false)}
+                class="p-2 bg-slate-700/50 hover:bg-slate-700 rounded-xl text-slate-300"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {promoFormError && (
+              <div class="bg-red-500/10 border border-red-500/20 text-red-200 px-4 py-3 rounded-xl text-sm mb-4">
+                {promoFormError}
+              </div>
+            )}
+            {promoFormSuccess && (
+              <div class="bg-emerald-500/10 border border-emerald-500/20 text-emerald-200 px-4 py-3 rounded-xl text-sm mb-4">
+                {promoFormSuccess}
+              </div>
+            )}
+
+            <form onSubmit={handleSavePromoLink} class="space-y-4">
+              <div>
+                <label class="block text-slate-300 text-xs font-bold mb-1.5">Nome da Campanha *</label>
+                <input
+                  type="text"
+                  required
+                  value={promoName}
+                  onChange={(e) => {
+                    setPromoName(e.target.value);
+                    if (!editingPromo && !promoSlug) {
+                      setPromoSlug(slugify(e.target.value));
+                    }
+                  }}
+                  placeholder="Ex: TikTok Bio, Anúncio Instagram, Parceiro João"
+                  class="w-full px-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white focus:border-primary-500 transition-all font-medium text-sm"
+                />
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-slate-300 text-xs font-bold mb-1.5">Código do Link (Slug/UTM) *</label>
+                  <input
+                    type="text"
+                    required
+                    value={promoSlug}
+                    onChange={(e) => setPromoSlug(slugify(e.target.value))}
+                    placeholder="Ex: tiktok"
+                    class="w-full px-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-emerald-400 font-mono focus:border-primary-500 transition-all text-sm"
+                  />
+                </div>
+                <div>
+                  <label class="block text-slate-300 text-xs font-bold mb-1.5">Canal / Origem</label>
+                  <input
+                    type="text"
+                    value={promoSource}
+                    onChange={(e) => setPromoSource(e.target.value)}
+                    placeholder="Ex: TikTok, Instagram, YouTube"
+                    class="w-full px-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white focus:border-primary-500 transition-all font-medium text-sm"
+                  />
+                </div>
+              </div>
+
+              {/* Prévia do Link */}
+              <div class="bg-slate-900/80 border border-slate-700/80 rounded-xl p-3">
+                <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-1">
+                  Prévia do Link que você vai divulgar:
+                </span>
+                <code class="text-xs text-emerald-400 font-mono break-all">
+                  {window.location.origin}/?ref={slugify(promoSlug || promoName || 'tiktok')}
+                </code>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-slate-300 text-xs font-bold mb-1.5">Tempo de Teste Grátis (Dias) *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="365"
+                    required
+                    value={promoTrialDays}
+                    onChange={(e) => setPromoTrialDays(parseInt(e.target.value, 10) || 1)}
+                    class="w-full px-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white focus:border-primary-500 transition-all font-bold text-sm"
+                  />
+                  <div class="flex items-center space-x-1.5 mt-2">
+                    {[3, 7, 14, 30].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setPromoTrialDays(d)}
+                        class={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-all ${
+                          promoTrialDays === d
+                            ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                            : 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
+                        }`}
+                      >
+                        {d}d
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label class="block text-slate-300 text-xs font-bold mb-1.5">Plano Liberado no Teste *</label>
+                  <select
+                    value={promoPlanName}
+                    onChange={(e) => setPromoPlanName(e.target.value)}
+                    class="w-full px-4 py-2.5 bg-slate-900 border border-slate-700 rounded-xl text-white focus:border-primary-500 transition-all font-medium text-sm"
+                  >
+                    {plans.length > 0 ? (
+                      plans.map((p) => (
+                        <option key={p.id} value={p.name}>{p.name}</option>
+                      ))
+                    ) : (
+                      <>
+                        <option value="Básico">Básico</option>
+                        <option value="Intermediário">Intermediário</option>
+                        <option value="Avançado">Avançado</option>
+                      </>
+                    )}
+                  </select>
+                </div>
+              </div>
+
+              <div class="flex justify-end space-x-3 pt-4 border-t border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => setPromoModalOpen(false)}
+                  class="px-5 py-2.5 bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold rounded-xl text-sm transition-all"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  class="px-5 py-2.5 bg-gradient-to-r from-primary-600 to-emerald-500 hover:from-primary-500 hover:to-emerald-400 text-white font-bold rounded-xl text-sm shadow-lg transition-all"
+                >
+                  {editingPromo ? 'Salvar Alterações' : 'Criar Link'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Lista de Leads por Link */}
+      {leadsModalOpen && selectedPromoInfo && (
+        <div class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div class="w-full max-w-4xl bg-slate-800 border border-slate-700 rounded-3xl p-6 shadow-2xl max-h-[88vh] flex flex-col">
+            <div class="flex items-center justify-between pb-4 border-b border-slate-700">
+              <div>
+                <div class="flex items-center space-x-2">
+                  <h3 class="text-xl font-extrabold text-white">Leads de: {selectedPromoInfo.name}</h3>
+                  <span class="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-mono text-xs font-bold">
+                    ?ref={selectedPromoInfo.slug}
+                  </span>
+                </div>
+                <p class="text-xs text-slate-400 mt-1">
+                  {selectedPromoInfo.trial_days} dias grátis • Plano {selectedPromoInfo.plan_name} • {selectedPromoInfo.clicks || 0} cliques no link
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLeadsModalOpen(false)}
+                class="p-2 bg-slate-700/50 hover:bg-slate-700 rounded-xl text-slate-300"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div class="overflow-y-auto flex-1 mt-4">
+              {loadingLeads ? (
+                <div class="p-10 text-center text-slate-400">Carregando leads cadastrados...</div>
+              ) : selectedPromoLeads.length === 0 ? (
+                <div class="p-10 text-center space-y-2">
+                  <p class="text-slate-300 font-bold">Nenhum cadastro registrado por este link ainda.</p>
+                  <p class="text-xs text-slate-400">
+                    Assim que alguém se cadastrar usando <code class="text-emerald-400">{window.location.origin}/?ref={selectedPromoInfo.slug}</code>, o lead aparecerá aqui automaticamente.
+                  </p>
+                </div>
+              ) : (
+                <table class="w-full text-left border-collapse">
+                  <thead>
+                    <tr class="bg-slate-900/60 text-slate-400 text-xs font-bold uppercase border-b border-slate-700">
+                      <th class="px-4 py-3">Empresa / Responsável</th>
+                      <th class="px-4 py-3">Contato</th>
+                      <th class="px-4 py-3">Cadastro</th>
+                      <th class="px-4 py-3">Vence em</th>
+                      <th class="px-4 py-3 text-center">Relatórios</th>
+                      <th class="px-4 py-3 text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-700/50 text-sm">
+                    {selectedPromoLeads.map((lead) => (
+                      <tr key={lead.id} class="hover:bg-slate-700/20">
+                        <td class="px-4 py-3">
+                          <div class="font-bold text-white">{lead.name}</div>
+                          <div class="text-xs text-slate-400">{lead.admin_name || lead.admin_username}</div>
+                        </td>
+                        <td class="px-4 py-3 text-xs">
+                          <div class="text-slate-300">{lead.admin_email || '-'}</div>
+                          {lead.phone && (
+                            <a
+                              href={`https://wa.me/55${lead.phone.replace(/\D/g, '')}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              class="inline-flex items-center mt-1 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-bold hover:bg-emerald-500/30"
+                            >
+                              WhatsApp: {lead.phone}
+                            </a>
+                          )}
+                        </td>
+                        <td class="px-4 py-3 text-xs text-slate-300 font-semibold">
+                          {lead.created_at ? new Date(lead.created_at).toLocaleDateString('pt-BR') : '-'}
+                        </td>
+                        <td class="px-4 py-3 text-xs font-bold text-amber-400">
+                          {lead.plan_expires_at ? new Date(`${lead.plan_expires_at}T12:00:00`).toLocaleDateString('pt-BR') : 'Sem data'}
+                        </td>
+                        <td class="px-4 py-3 text-center font-bold text-slate-200">
+                          {lead.report_count || 0}
+                        </td>
+                        <td class="px-4 py-3 text-center">
+                          <span class={`px-2 py-1 rounded-lg text-xs font-bold ${
+                            lead.plan_status === 'active'
+                              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                              : 'bg-red-500/10 text-red-400 border border-red-500/20'
+                          }`}>
+                            {lead.plan_status === 'active' ? 'Ativo' : 'Suspenso'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
           </div>
         </div>
       )}

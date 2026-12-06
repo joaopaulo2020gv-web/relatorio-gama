@@ -93,6 +93,22 @@ async function initPg(pool) {
     `);
     console.log('Tabela "user_sessions" verificada/criada.');
 
+    // 2.2. Tabela de Recuperação de Senha (Tokens de redefinição)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS password_resets (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token TEXT NOT NULL UNIQUE,
+        expires_at TIMESTAMP NOT NULL,
+        used BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS idx_password_resets_token ON password_resets(token);
+    `);
+    console.log('Tabela "password_resets" verificada/criada.');
+
     // 3. Tabela de Relatórios
     await client.query(`
       CREATE TABLE IF NOT EXISTS reports (
@@ -185,6 +201,31 @@ async function initPg(pool) {
       ALTER TABLE companies ADD COLUMN IF NOT EXISTS referral_code TEXT;
     `);
     console.log('Colunas de migração de pagamentos e e-mails verificadas/criadas em "users" e "companies".');
+
+    // 3.1. Tabela de Links de Divulgação / Campanhas de Teste Grátis (UTM)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS promo_links (
+        id SERIAL PRIMARY KEY,
+        name TEXT NOT NULL,
+        slug TEXT NOT NULL UNIQUE,
+        source TEXT DEFAULT '',
+        trial_days INTEGER NOT NULL DEFAULT 7,
+        plan_name TEXT DEFAULT 'Básico',
+        clicks INTEGER DEFAULT 0,
+        is_active BOOLEAN DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await client.query(`
+      CREATE INDEX IF NOT EXISTS idx_promo_links_slug ON promo_links(LOWER(slug));
+    `);
+    await client.query(`
+      ALTER TABLE companies ADD COLUMN IF NOT EXISTS promo_link_id INTEGER REFERENCES promo_links(id) ON DELETE SET NULL;
+    `);
+    await client.query(`
+      ALTER TABLE companies ADD COLUMN IF NOT EXISTS utm_source TEXT;
+    `);
+    console.log('Tabela "promo_links" e colunas de rastreamento UTM verificadas/criadas.');
 
     // 4. Inserir SuperAdmin padrão se não existir
     const checkRes = await client.query("SELECT COUNT(*) as count FROM users WHERE role = 'superadmin'");

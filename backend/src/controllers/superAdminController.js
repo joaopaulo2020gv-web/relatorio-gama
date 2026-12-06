@@ -8,12 +8,16 @@ const JWT_SECRET = process.env.JWT_SECRET || 'gama-secret-key-super-safe';
 exports.listCompanies = (req, res) => {
   db.all(
     `SELECT c.*, 
+     pl.name as promo_link_name,
+     pl.slug as promo_link_slug,
+     pl.source as promo_link_source,
      (SELECT name FROM users WHERE company_id = c.id AND role = 'admin' LIMIT 1) as admin_name,
      (SELECT username FROM users WHERE company_id = c.id AND role = 'admin' LIMIT 1) as admin_username,
      (SELECT email FROM users WHERE company_id = c.id AND role = 'admin' LIMIT 1) as admin_email,
      (SELECT COUNT(*) FROM users WHERE company_id = c.id AND role = 'pilot') as pilot_count,
      (SELECT COUNT(*) FROM reports WHERE company_id = c.id) as report_count
      FROM companies c 
+     LEFT JOIN promo_links pl ON c.promo_link_id = pl.id
      ORDER BY c.created_at DESC`,
     [],
     (err, rows) => {
@@ -448,4 +452,158 @@ exports.updateSuperAdminProfile = (req, res) => {
       }
     );
   }
+};
+
+// ==========================================
+// GESTÃO DE LINKS DE DIVULGAÇÃO / TESTE GRÁTIS (UTM)
+// ==========================================
+
+// Normalizar slug (ex: "TikTok Bio 2026" -> "tiktok-bio-2026")
+function normalizeSlug(raw) {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9-_]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+// Listar todos os links promocionais com contagem de leads
+exports.listPromoLinks = (req, res) => {
+  db.all(
+    `SELECT pl.*,
+      (SELECT COUNT(*) FROM companies c WHERE c.promo_link_id = pl.id OR (c.promo_link_id IS NULL AND LOWER(c.referral_code) = LOWER(pl.slug))) as leads_count,
+      (SELECT COUNT(*) FROM companies c WHERE (c.promo_link_id = pl.id OR (c.promo_link_id IS NULL AND LOWER(c.referral_code) = LOWER(pl.slug))) AND c.plan_status = 'active') as active_leads_count
+     FROM promo_links pl
+     ORDER BY pl.created_at DESC`,
+    [],
+    (err, rows) => {
+      if (err) {
+        console.error('Erro ao listar links promocionais:', err);
+        return res.status(500).json({ error: 'Erro ao listar links de divulgação.' });
+      }
+      return res.json({ links: rows || [] });
+    }
+  );
+};
+
+// Criar novo link de divulgação / teste grátis
+exports.createPromoLink = (req, res) => {
+  const { name, slug, source, trial_days, plan_name } = req.body;
+
+  if (!name || !name.trim()) {
+    return res.status(400).json({ error: 'O nome da campanha é obrigatório.' });
+  }
+
+  const cleanSlug = normalizeSlug(slug || name);
+  if (!cleanSlug) {
+    return res.status(400).json({ error: 'Informe um código (slug) válido para o link.' });
+  }
+
+  const parsedDays = parseInt(trial_days, 10);
+  if (isNaN(parsedDays) || parsedDays < 1 || parsedDays > 365) {
+    return res.status(400).json({ error: 'O tempo de teste grátis deve ser entre 1 e 365 dias.' });
+  }
+
+  db.run(
+    `INSERT INTO promo_links (name, slug, source, trial_days, plan_name, is_active)
+     VALUES (?, ?, ?, ?, ?, TRUE)`,
+    [name.trim(), cleanSlug, (source || cleanSlug).trim(), parsedDays, plan_name || 'Básico'],
+    function (err) {
+      if (err) {
+        if (err.message.includes('unique') || err.message.includes('UNIQUE') || err.message.includes('promo_links_slug_key')) {
+          return res.status(400).json({ error: `Já existe um link com o código "${cleanSlug}". Escolha outro.` });
+        }
+        console.error('Erro ao criar link promocional:', err);
+        return res.status(500).json({ error: 'Erro ao criar link de divulgação.' });
+      }
+      return res.status(201).json({
+        message: 'Link de teste grátis criado com sucesso!',
+        id: this.lastID,
+        slug: cleanSlug
+      });
+    }
+  );
+};
+
+// Atualizar link de divulgação
+exports.updatePromoLink = (req, res) => {
+  const { id } = req.params;
+  const { name, slug, source, trial_days, plan_name, is_active } = req.body;
+
+  if (!name || !name.trim()) {
+    return res.status(400).json({ error: 'O nome da campanha é obrigatório.' });
+  }
+
+  const cleanSlug = normalizeSlug(slug || name);
+  if (!cleanSlug) {
+    return res.status(400).json({ error: 'Informe um código (slug) válido para o link.' });
+  }
+
+  const parsedDays = parseInt(trial_days, 10);
+  if (isNaN(parsedDays) || parsedDays < 1 || parsedDays > 365) {
+    return res.status(400).json({ error: 'O tempo de teste grátis deve ser entre 1 e 365 dias.' });
+  }
+
+  const activeVal = typeof is_active === 'boolean' ? is_active : true;
+
+  db.run(
+    `UPDATE promo_links
+     SET name = ?, slug = ?, source = ?, trial_days = ?, plan_name = ?, is_active = ?
+     WHERE id = ?`,
+    [name.trim(), cleanSlug, (source || cleanSlug).trim(), parsedDays, plan_name || 'Básico', activeVal, id],
+    function (err) {
+      if (err) {
+        if (err.message.includes('unique') || err.message.includes('UNIQUE') || err.message.includes('promo_links_slug_key')) {
+          return res.status(400).json({ error: `Já existe outro link com o código "${cleanSlug}".` });
+        }
+        console.error('Erro ao atualizar link promocional:', err);
+        return res.status(500).json({ error: 'Erro ao atualizar link de divulgação.' });
+      }
+      return res.json({ message: 'Link atualizado com sucesso!' });
+    }
+  );
+};
+
+// Excluir link de divulgação (mantém histórico dos leads nas empresas)
+exports.deletePromoLink = (req, res) => {
+  const { id } = req.params;
+  db.run(`DELETE FROM promo_links WHERE id = ?`, [id], function (err) {
+    if (err) {
+      console.error('Erro ao excluir link promocional:', err);
+      return res.status(500).json({ error: 'Erro ao excluir link de divulgação.' });
+    }
+    return res.json({ message: 'Link removido com sucesso!' });
+  });
+};
+
+// Listar todos os leads (empresas) que se cadastraram por um link específico
+exports.getPromoLinkLeads = (req, res) => {
+  const { id } = req.params;
+
+  db.get(`SELECT * FROM promo_links WHERE id = ?`, [id], (err, link) => {
+    if (err || !link) {
+      return res.status(404).json({ error: 'Link não encontrado.' });
+    }
+
+    db.all(
+      `SELECT c.id, c.name, c.cnpj, c.phone, c.plan_name, c.plan_status, c.plan_expires_at, c.utm_source, c.referral_code, c.created_at,
+        (SELECT name FROM users WHERE company_id = c.id AND role = 'admin' LIMIT 1) as admin_name,
+        (SELECT username FROM users WHERE company_id = c.id AND role = 'admin' LIMIT 1) as admin_username,
+        (SELECT email FROM users WHERE company_id = c.id AND role = 'admin' LIMIT 1) as admin_email,
+        (SELECT COUNT(*) FROM reports WHERE company_id = c.id) as report_count
+       FROM companies c
+       WHERE c.promo_link_id = ? OR (c.promo_link_id IS NULL AND LOWER(c.referral_code) = LOWER(?))
+       ORDER BY c.created_at DESC`,
+      [link.id, link.slug],
+      (leadsErr, leads) => {
+        if (leadsErr) {
+          console.error('Erro ao buscar leads do link:', leadsErr);
+          return res.status(500).json({ error: 'Erro ao buscar leads deste link.' });
+        }
+        return res.json({ link, leads: leads || [] });
+      }
+    );
+  });
 };
